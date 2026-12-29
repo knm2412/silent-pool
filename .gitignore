@@ -1,0 +1,5 @@
+.build/
+build/
+TestResults/
+.DS_Store
+.wakatime-project
