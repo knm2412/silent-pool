@@ -40,7 +40,7 @@ final class GameWindow: NSWindow {
 final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDelegate {
     private var window: GameWindow!, view: MTKView!, pad: TrackpadView!, renderer: Renderer!, menuView: NSView!, hudView: NSView!
     let sound = Sound(), link = PoolCore.Link(); private(set) lazy var menu = Menu(link); let screen = Screen(), gauge = Gauge()
-    private(set) var game: Game?; private var paused = false, locked = false, over = false, demo = 0.0, ids: [NSObject: Int] = [:], nextID = 1, pressed = false, fingers: [Finger] = [], held = false
+    private(set) var game: Game?; private var paused = false, locked = false, over = false, demo = 0.0, ids: [NSObject: Int] = [:], nextID = 1, pressed = false, fingers: [Finger] = [], held = false, roaming = false
     private var displayLink: CADisplayLink?, watch: Timer?, last = CACurrentMediaTime(), sharp = Sharpness(), frames = 0, counted = CACurrentMediaTime(), busy: NSObjectProtocol?, rates: [Int] = []
     /// --quiet: the real app in a window that cannot be seen, clicked or focused, with bots playing. For checking.
     private let quiet = args.contains("--quiet"); private lazy var store = quiet ? UserDefaults(suiteName: "local.breakking.quiet")! : .standard
@@ -67,7 +67,7 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ n: Notification) { lock(false); link.stop(); if !quiet { menu.prefs.save(store) } }
     func applicationWillResignActive(_ n: Notification) { if game != nil && !over && !quiet { pause(true) } }
-    private func apply() { sound.on = menu.prefs.sound && !quiet; game?.line = menu.prefs.line; if game == nil { sound.enter(menu.setup.room) }; if !quiet { menu.prefs.save(store) }; menu.tick += 1 }
+    private func apply() { sound.on = menu.prefs.sound && !quiet; sound.level = Float(menu.prefs.volume ?? 1); game?.line = menu.prefs.line; if game == nil { sound.enter(menu.setup.room) }; if !quiet { menu.prefs.save(store) }; menu.tick += 1 }
     private func buzz(_ p: NSHapticFeedbackManager.FeedbackPattern) { if menu.prefs.taps && !quiet { NSHapticFeedbackManager.defaultPerformer.perform(p, performanceTime: .now) } }
     /// Holds the pointer still and out of sight while fingers are playing.
     private func lock(_ on: Bool) {
@@ -76,10 +76,10 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
     }
 
     // MARK: starting and stopping
-    private func play() { var s = menu.prefs.setup; s.seed = .random(in: 1...999_999); begin(Game(s, menu.lineup.enumerated().map { Player(id: $0, name: $1.name, color: $1.color, bot: $1.bot) }, sound: sound, intro: true)) }
+    private func play() { var s = menu.prefs.setup; s.seed = .random(in: 1...999_999); begin(Game(s, menu.lineup.enumerated().map { Player(id: $0, name: $1.name, color: $1.color, bot: $1.bot, cue: $1.cue ?? 0) }, sound: sound, intro: true)) }
     private func begin(_ g: Game) { game = g; over = false; paused = false; held = !fingers.isEmpty; pressed = false; g.buzz = { [unowned self] in self.buzz($0) }; menu.note = ""; menu.online = g.link != nil; menu.look = .menu; menuView.isHidden = true; hudView.isHidden = false; apply(); if NSApp.isActive { lock(true) }; if busy == nil { busy = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Playing pool") } }
     private func leave() { game = nil; paused = false; over = false; menu.look = .menu; menuView.isHidden = false; hudView.isHidden = true; lock(false); if let b = busy { ProcessInfo.processInfo.endActivity(b); busy = nil } }
-    private func pause(_ on: Bool) { guard let g = game, !over else { return }; paused = on; g.tracker.cancel(); g.keys = []; g.duckKey = false; menu.look = on ? .pause : .menu; menuView.isHidden = !on; lock(!on); held = !on && !fingers.isEmpty; pressed = false }
+    private func pause(_ on: Bool) { guard let g = game, !over else { return }; paused = on; g.tracker.cancel(); g.choose(false); g.keys = []; g.duckKey = false; menu.look = on ? .pause : .menu; menuView.isHidden = !on; lock(!on); held = !on && !fingers.isEmpty; pressed = false }
     private func heard(_ m: Message) { switch m { case .start(let p, let s): link.stopLooking(); begin(Game(s, p, sound: sound, link: link, intro: true)); case .say(let id, 1): if over, let p = link.players.first(where: { $0.id == id }) { menu.note = "\(p.name) wants a rematch" }; case .lobby: if game != nil && over { leave(); menu.page = .online }; menu.tick += 1; default: game?.heard(m) } }
     private func finish(_ g: Game) {
         over = true; lock(false); let m = g.match; menu.final_ = g.board; menu.winner = m.winner.map { w in g.setup.mode == .eight && m.players.count > 2 ? m.players.indices.filter { m.side($0) == w }.map { m.players[$0].name }.joined(separator: " & ").uppercased() + " WIN" : (m.players.count == 1 ? { let n = m.toPar(0); return n == 0 ? "EVEN PAR" : n > 0 ? "\(n) OVER PAR" : "\(-n) UNDER PAR" }() : m.players[w].name.uppercased() + " WINS") } ?? "A TIE"
@@ -88,12 +88,13 @@ final class App: NSObject, NSApplicationDelegate, MTKViewDelegate, NSWindowDeleg
 
     // MARK: fingers and keys
     func fingerID(_ i: NSCopying & NSObjectProtocol) -> Int { let o = i as! NSObject; if let n = ids[o] { return n }; if ids.count > 60 { ids = [:] }; ids[o] = nextID; nextID += 1; return ids[o]! }
-    func touched(_ f: [Finger], at t: Double) { fingers = f; if f.isEmpty, held || paused || over { game?.tracker.cancel(); game?.tracker.update([], pressed: false, at: t) }; if held { if f.isEmpty { held = false }; return }; guard let g = game, !paused, !over else { return }; if !(g.mine && g.phase == .aim) && g.roamer == nil { g.tracker.cancel(); held = !f.isEmpty; if f.isEmpty { g.tracker.update([], pressed: false, at: t) }; return }; g.tracker.update(f, pressed: pressed && g.roamer == nil, at: t) }
+    func touched(_ f: [Finger], at t: Double) { fingers = f; if f.isEmpty, held || paused || over { game?.tracker.cancel(); game?.tracker.update([], pressed: false, at: t) }; if held { if f.isEmpty { held = false }; return }; guard let g = game, !paused, !over else { return }; if g.roamer != nil { roaming = true; g.look(f); return }; if roaming { roaming = false; g.look([]); if !f.isEmpty { held = true; return } }; if !(g.mine && g.phase == .aim) { g.tracker.cancel(); held = !f.isEmpty; if f.isEmpty { g.tracker.update([], pressed: false, at: t) }; return }; g.tracker.update(f, pressed: pressed, at: t) }
     func press(_ on: Bool, _ clicks: Int) { pressed = on; guard on, let g = game, !paused, !over else { return }; if clicks > 1 { g.centre() }; if g.placing || g.roamer != nil { pressed = false }; g.click(); g.skip() }
     func key(_ e: NSEvent, _ down: Bool) {
         guard let g = game, !paused, !over else { return }; if e.keyCode == 53 { if down { pause(true) }; return }; if down { g.keys.insert(e.keyCode) } else { g.keys.remove(e.keyCode) }
-        if e.keyCode == 49 { if g.chaos { g.duckKey = down } else { g.overhead = down } }; if !down || e.isARepeat { return }
-        switch e.keyCode { case 3: g.keyThrow(0); case 5: g.keySmack(0); case 43: g.keyThrow(1); case 47: g.keySmack(1); case 9: g.overhead.toggle(); case 11: g.shift(); case 36: g.click(); g.skip(); case 46: menu.prefs.sound.toggle(); apply(); default: break }
+        if e.keyCode == 49 { if g.chaos { g.duckKey = down } else { g.overhead = down } }; if e.keyCode == 48 { if !down { g.choose(true) } else if !e.isARepeat { g.open() } }; if !down || e.isARepeat { return }
+        if let k = [18, 19, 20, 21, 23, 22, 26, 28].firstIndex(of: e.keyCode) { g.take(k); return }
+        switch e.keyCode { case 3: g.keyUse(0); case 5: g.keyNext(0); case 43: g.keyUse(1); case 47: g.keyNext(1); case 9: if g.roamer != nil { g.watching.toggle() } else { g.overhead.toggle() }; case 11: g.shift(); case 36: g.click(); g.skip(); case 46: menu.prefs.sound.toggle(); apply(); default: break }
     }
 
     // MARK: frames

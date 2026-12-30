@@ -8,8 +8,8 @@ public enum Mode: Int, Codable, CaseIterable, Sendable { case golf, eight, nine,
     public var seats: [Int] { [[1, 2, 3, 4], [2, 4], [2, 3, 4], [3]][rawValue] }
     public var counts: [Int] { self == .golf ? [3, 9, 18] : [1, 2, 3, 5] }
 }
-public struct Player: Codable, Equatable, Identifiable, Sendable { public var id: Int, name: String, color: Int, bot: Int?, owner = 0
-    public init(id: Int, name: String, color: Int, bot: Int? = nil, owner: Int = 0) { self.id = id; self.name = Self.clean(name); self.color = min(max(color, 0), 7); self.bot = bot.map { min(max($0, 0), 2) }; self.owner = owner }
+public struct Player: Codable, Equatable, Identifiable, Sendable { public var id: Int, name: String, color: Int, bot: Int?, owner = 0, cue = 0
+    public init(id: Int, name: String, color: Int, bot: Int? = nil, owner: Int = 0, cue: Int = 0) { self.id = id; self.name = Self.clean(name); self.color = min(max(color, 0), 7); self.bot = bot.map { min(max($0, 0), Bot.names.count - 1) }; self.owner = owner; self.cue = min(max(cue, 0), 7) }
     public static func clean(_ s: String) -> String { let t = String(s.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && $0.properties.generalCategory != .format }).trimmingCharacters(in: .whitespaces); return t.isEmpty ? "Player" : String(t.prefix(12)) }
 }
 public struct Setup: Codable, Equatable, Sendable { public var mode = Mode.eight, count = 1, room = 0, seed = 1, chaos = false
@@ -144,6 +144,8 @@ public struct Match: Sendable {
     private mutating func pass() { run = 0; repeat { turn = (turn + 1) % players.count } while !alive(turn) }
     private mutating func end(_ w: Int) -> [String] { wins[w] += 1; run = 0; if wins[w] >= setup.count { winner = w; next = .over } else { next = .rack; turn = setup.mode == .eight ? (players.indices.first { side($0) == w && $0 != turn } ?? w) : w }; return [] }
     /// Chaos: whoever was shooting got knocked out. In golf that costs a shot, otherwise the turn.
+    /// For pictures: the white ball here, one ball there, and the rest away.
+    public mutating func testLay(_ a: V2, _ b: V2) { opening = false; hand = .no; for i in balls.indices { balls[i].state = .down }; balls[0] = Ball(a); if Table.inside(b) { balls[3] = Ball(b) }; balls[11] = Ball(V2(0.3, 0.5)); balls[8] = Ball(V2(-0.5, -0.45)) }
     public mutating func forfeit() -> [String] {
         guard next == .play else { return [] }; shots += 1; run = 0; if setup.mode == .golf { strokes += 1; let most = layout!.par + Hole.mercy; if strokes >= most { card[turn][hole] = most; next = turn + 1 < players.count ? .table : hole + 1 < setup.count ? .rack : .over; if next == .over { let best = players.indices.map(toPar).min()!, top = players.indices.filter { toPar($0) == best }; winner = top.count == 1 ? top[0] : nil }; return ["PICKED UP"] }; return ["KNOCKED OUT  +1"] }
         if !opening { hand = .anywhere }; pass(); return ["KNOCKED OUT!"]
@@ -153,5 +155,5 @@ public struct Match: Sendable {
         switch next { case .table: turn += 1; deal(); case .rack: rack += 1; if setup.mode == .golf { hole += 1; turn = 0 }; deal(); default: break }
     }
     /// Somebody left. A bot run by the host plays on for them.
-    public mutating func left(owner: Int) { for i in players.indices where players[i].owner == owner && owner != 0 { players[i].owner = 0; players[i].bot = players[i].bot ?? 1 } }
+    public mutating func left(owner: Int) { for i in players.indices where players[i].owner == owner && owner != 0 { players[i].owner = 0; players[i].bot = players[i].bot ?? 2 } }
 }

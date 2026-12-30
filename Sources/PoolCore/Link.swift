@@ -4,7 +4,7 @@ import simd
 
 /// What Macs tell each other. The one that hosts passes everything on and plays for the bots.
 public enum Message: Codable {
-    case hello(version: Int, name: String, color: Int)
+    case hello(version: Int, name: String, color: Int, cue: Int)
     case welcome(id: Int)
     case refused(String)
     case lobby([Player], Setup)
@@ -15,15 +15,17 @@ public enum Message: Codable {
     case shot(id: Int, n: Int, Shot, Outcome)
     /// Chaos. Where somebody is and what they are doing (may get lost), a thrown ball, a swing at someone, and what it did.
     case body(id: Int, x: Double, y: Double, face: Double, pose: Int)
-    case toss(id: Int, from: V3, v: V3)
-    case smack(id: Int, at: Int)
+    case toss(id: Int, from: V3, v: V3, what: Int)
+    case smack(id: Int, at: Int, what: Int)
+    /// Something loud, wet, dusty or bright that everybody near it notices.
+    case use(id: Int, what: Int)
     case ouch(id: Int, by: Int, hurt: Double, out: Bool)
     case forfeit(id: Int, n: Int)
     case say(id: Int, what: Int)
     case left(id: Int)
 }
 extension Message { var loose: Bool { switch self { case .aim, .body: return true; default: return false } } }
-public let linkVersion = 2, linkMost = 4
+public let linkVersion = 3, linkMost = 4
 
 /// One connection to another Mac.
 public class Wire {
@@ -94,9 +96,9 @@ public final class Link {
     public func stopLooking() { browser?.cancel(); browser = nil; games = [] }
     // MARK: hosting
     /// `announce` is off in tests, so that nothing is told to the network.
-    public func host(name: String, color: Int, setup: Setup, announce: Bool = true) throws {
+    public func host(name: String, color: Int, cue: Int = 0, setup: Setup, announce: Bool = true) throws {
         stop(); let p = Self.way(); if !announce { p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any) }
-        let l = try NWListener(using: p); let me = Player(id: 0, name: name, color: color); if announce { l.service = .init(name: me.name, type: Self.kind) }
+        let l = try NWListener(using: p); let me = Player(id: 0, name: name, color: color, cue: cue); if announce { l.service = .init(name: me.name, type: Self.kind) }
         listener = l; role = .host; self.me = 0; players = [me]; self.setup = setup; nextID = 1
         l.stateUpdateHandler = { [weak self, weak l] s in guard let self else { return }; switch s { case .ready: self.port = l?.port?.rawValue ?? 0; self.changed?(); case .failed(let e): self.stop(); self.lost?("Could not host: \(e.localizedDescription)"); default: break } }
         l.newConnectionHandler = { [weak self] c in self?.joined(NearWire(c)) }
@@ -117,12 +119,12 @@ public final class Link {
     }
     private func fromGuest(_ w: Wire, _ m: Message) {
         guard let p = w.player else {
-            guard case .hello(let v, let name, let color) = m else { w.close(); return }
+            guard case .hello(let v, let name, let color, let cue) = m else { w.close(); return }
             if v != linkVersion { w.farewell(.refused("The two Macs have different versions of Silent Pool")); return }
             if playing { w.farewell(.refused("That game has already started")); return }
             if players.count >= linkMost { w.farewell(.refused("That game is full")); return }
             // Everyone gets their own colour and a name that is not taken.
-            var q = Player(id: nextID, name: name, color: color, owner: nextID); nextID += 1; if players.contains(where: { $0.color == q.color }) { q.color = (0..<8).first { c in !players.contains { $0.color == c } } ?? 0 }
+            var q = Player(id: nextID, name: name, color: color, owner: nextID, cue: cue); nextID += 1; if players.contains(where: { $0.color == q.color }) { q.color = (0..<8).first { c in !players.contains { $0.color == c } } ?? 0 }
             var n = 2; let base = q.name; while players.contains(where: { $0.name == q.name }) { q.name = "\(base.prefix(11)) \(n)"; n += 1 }
             w.id = q.id; w.player = q; players.append(q); w.send(.welcome(id: q.id)); lobby(); return
         }
@@ -131,8 +133,9 @@ public final class Link {
         case .aim(let id, _, let a, let d, let x, let y): guard id == p.id, a.isFinite, d.isFinite, x.isFinite, y.isFinite else { return }
         case .shot(let id, _, let s, let o): guard id == p.id, s.sane, o.sane else { return }
         case .body(let id, let x, let y, let f, _): guard id == p.id, x.isFinite, y.isFinite, f.isFinite else { return }
-        case .toss(let id, let a, let v): guard id == p.id, simd_length(a) < 20, simd_length(v) < 40 else { return }
-        case .smack(let id, _), .forfeit(let id, _): guard id == p.id else { return }
+        case .toss(let id, let a, let v, let k): guard id == p.id, simd_length(a) < 20, simd_length(v) < 40, (0..<8).contains(k) else { return }
+        case .smack(let id, _, let k), .use(let id, let k): guard id == p.id, (0..<8).contains(k) else { return }
+        case .forfeit(let id, _): guard id == p.id else { return }
         case .ouch(let id, _, let h, _): guard id == p.id, h.isFinite else { return }
         case .say(let id, _): guard id == p.id else { return }
         default: return
@@ -151,36 +154,37 @@ public final class Link {
     private func lobby() { tell(.lobby(players, setup)); changed?() }
     public func change(_ s: Setup) { guard role == .host, !playing, s != setup else { return }; setup = s; lobby() }
     /// Bots of the host sit in the lobby like anybody else.
-    public func addBot(_ level: Int) { guard role == .host, !playing, players.count < linkMost else { return }; players.append(Player(id: nextID, name: Bot.names[level] + " Bot", color: (0..<8).first { c in !players.contains { $0.color == c } } ?? 0, bot: level)); nextID += 1; lobby() }
+    public func addBot(_ level: Int) { guard role == .host, !playing, players.count < linkMost else { return }; players.append(Player(id: nextID, name: Bot.names[level] + " Bot", color: (0..<8).first { c in !players.contains { $0.color == c } } ?? 0, bot: level, cue: (level * 3 + nextID) % 8)); nextID += 1; lobby() }
     public func dropBot() { guard role == .host, !playing, let i = players.lastIndex(where: { $0.bot != nil }) else { return }; players.remove(at: i); lobby() }
     public var canStart: Bool { role == .host && setup.valid && setup.mode.seats.contains(players.count) }
     public func start() { guard canStart else { return }; playing = true; setup.seed = Int.random(in: 1...999_999); let m = Message.start(players, setup); tell(m); heard?(m) }
     /// Back to the lobby after a round, so others can join again.
     public func again() { guard role == .host else { return }; playing = false; players.removeAll { gone.contains($0.id) }; gone = []; lobby() }
     // MARK: joining
-    public func join(_ e: NWEndpoint, name: String, color: Int) {
-        stop(); enter(NearWire(NWConnection(to: e, using: Self.way())), name: name, color: color, wait: 9, lost: "Could not reach that game")
+    public func join(_ e: NWEndpoint, name: String, color: Int, cue: Int = 0) {
+        stop(); enter(NearWire(NWConnection(to: e, using: Self.way())), name: name, color: color, cue: cue, wait: 9, lost: "Could not reach that game")
     }
     /// Joins a game anywhere with its code.
-    public func join(code: String, name: String, color: Int) {
+    public func join(code: String, name: String, color: Int, cue: Int = 0) {
         stop(); guard let c = Relay.clean(code) else { lost?("A code has \(Relay.size) letters and numbers"); return }
-        let r = Relay(c, host: false); relay = r; enter(r.guest(), name: name, color: color, wait: 14, lost: "No game found with the code \(c)"); r.start()
+        let r = Relay(c, host: false); relay = r; enter(r.guest(), name: name, color: color, cue: cue, wait: 14, lost: "No game found with the code \(c)"); r.start()
     }
-    private func enter(_ w: Wire, name: String, color: Int, wait: Double, lost none: String) {
+    private func enter(_ w: Wire, name: String, color: Int, cue: Int, wait: Double, lost none: String) {
         up = w; role = .guest; changed?()
-        w.ready = { $0.send(.hello(version: linkVersion, name: name, color: color)) }
+        w.ready = { $0.send(.hello(version: linkVersion, name: name, color: color, cue: cue)) }
         w.closed = { [weak self] w in guard let self, self.up === w else { return }; let was = !self.players.isEmpty; self.stop(); self.lost?(was ? "The host has left" : none) }
         w.got = { [weak self] _, m in guard let self else { return }
             switch m {
             case .welcome(let id): self.me = id
             case .refused(let why): self.up = nil; w.close(); self.stop(); self.lost?(String(why.prefix(80)))
-            case .lobby(let p, let s): guard s.valid, p.count <= linkMost else { w.close(); return }; self.players = p.map { Player(id: $0.id, name: $0.name, color: $0.color, bot: $0.bot, owner: $0.owner) }; self.setup = s; self.changed?(); self.heard?(m)
-            case .start(let p, let s): guard s.valid, p.count <= linkMost, p.contains(where: { $0.id == self.me }) else { w.close(); return }; self.players = p.map { Player(id: $0.id, name: $0.name, color: $0.color, bot: $0.bot, owner: $0.owner) }; self.setup = s; self.heard?(.start(self.players, s))
+            case .lobby(let p, let s): guard s.valid, p.count <= linkMost else { w.close(); return }; self.players = p.map { Player(id: $0.id, name: $0.name, color: $0.color, bot: $0.bot, owner: $0.owner, cue: $0.cue) }; self.setup = s; self.changed?(); self.heard?(m)
+            case .start(let p, let s): guard s.valid, p.count <= linkMost, p.contains(where: { $0.id == self.me }) else { w.close(); return }; self.players = p.map { Player(id: $0.id, name: $0.name, color: $0.color, bot: $0.bot, owner: $0.owner, cue: $0.cue) }; self.setup = s; self.heard?(.start(self.players, s))
             case .left: self.heard?(m)
             case .aim(let id, _, let a, let d, let x, let y): if id != self.me && a.isFinite && d.isFinite && x.isFinite && y.isFinite { self.heard?(m) }
             case .shot(_, _, let s, let o): if s.sane && o.sane { self.heard?(m) }
             case .body(let id, let x, let y, let f, _): if id != self.me && x.isFinite && y.isFinite && f.isFinite { self.heard?(m) }
-            case .toss(_, let a, let v): if simd_length(a) < 20 && simd_length(v) < 40 { self.heard?(m) }
+            case .smack(_, _, let k), .use(_, let k): if (0..<8).contains(k) { self.heard?(m) }
+            case .toss(_, let a, let v, let k): if simd_length(a) < 20 && simd_length(v) < 40 && (0..<8).contains(k) { self.heard?(m) }
             default: self.heard?(m)
             } }
         w.open(); DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in guard let self, self.up === w, self.players.isEmpty else { return }; w.close() }

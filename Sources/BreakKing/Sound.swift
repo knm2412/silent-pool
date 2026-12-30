@@ -3,16 +3,17 @@ import PoolCore
 
 /// Every sound is made in code, once, when the game starts. There are no audio files.
 final class Sound {
-    enum Clip: CaseIterable { case hit, knock, thud, pocket, post, rack, tick, click, cheer, big, aww, whoosh, smack, win }
+    enum Clip: CaseIterable { case hit, knock, thud, pocket, post, rack, tick, click, cheer, big, aww, whoosh, smack, win, horn, splash, puff, shutter, squeak }
     private let engine = AVAudioEngine(), format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
     private var clips: [Clip: AVAudioPCMBuffer] = [:], players: [AVAudioPlayerNode] = [], next = 0, air: AVAudioPlayerNode?, airs: [Int: AVAudioPCMBuffer] = [:], room: Int?, ready = false
-    var on = true { didSet { engine.mainMixerNode.outputVolume = on ? 1 : 0 } }
+    var on = true { didSet { engine.mainMixerNode.outputVolume = on ? level : 0 } }
+    var level: Float = 1 { didSet { engine.mainMixerNode.outputVolume = on ? level : 0 } }
 
     func start() {
         guard !ready else { return }; ready = true
         for c in Clip.allCases { clips[c] = buffer(Self.make(c)) }; for k in 0..<4 { airs[k] = buffer(Self.inside(k)) }
         for _ in 0..<14 { let p = AVAudioPlayerNode(); engine.attach(p); engine.connect(p, to: engine.mainMixerNode, format: format); players.append(p) }; let a = AVAudioPlayerNode(); engine.attach(a); engine.connect(a, to: engine.mainMixerNode, format: format); air = a; a.volume = 0.5
-        do { try engine.start(); players.forEach { $0.play() } } catch { NSLog("No sound: \(error)"); ready = false }; engine.mainMixerNode.outputVolume = on ? 1 : 0; if let k = room { room = nil; enter(k) }
+        do { try engine.start(); players.forEach { $0.play() } } catch { NSLog("No sound: \(error)"); ready = false }; engine.mainMixerNode.outputVolume = on ? level : 0; if let k = room { room = nil; enter(k) }
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in guard let self else { return }; try? self.engine.start(); self.players.forEach { $0.play() }; if let k = self.room { self.room = nil; self.enter(k) } }
     }
     func play(_ c: Clip, _ volume: Double = 1) { guard ready, on, engine.isRunning, volume > 0.02, let b = clips[c] else { return }; let p = players[next]; next = (next + 1) % players.count; p.volume = Float(min(volume, 1)); p.scheduleBuffer(b, at: nil, options: .interrupts); p.play() }
@@ -34,6 +35,11 @@ final class Sound {
         case .rack: return fill(0.5) { t in var y = 0.0; for k in 0..<9 { let at = Double(k) * 0.035 + (k % 2 == 0 ? 0.0 : 0.012); if t >= at { let q = t - at; y += sin(tau * (2300 + Double(k * 170 % 700)) * q) * exp(-q * 150) * 0.32 } }; return y }
         case .smack: return fill(0.25) { t in let n = w(); return (n - d.step(n, 700)) * exp(-t * 90) * 1.1 + sin(tau * 150 * t) * exp(-t * 28) * 0.9 }
         case .win: return fill(1.5) { t in var y = 0.0; for (k, hz) in [523.25, 659.25, 783.99, 1046.5, 1318.5].enumerated() { let at = Double(k) * 0.11; if t >= at { let q = t - at; y += (sin(tau * hz * q) + 0.4 * sin(tau * hz * 2 * q) + 0.2 * sin(tau * hz * 3 * q)) * exp(-q * (k == 4 ? 3.0 : 7)) * 0.22 } }; return y }
+        case .horn: return fill(0.85) { t in let f = 1 + 0.02 * sin(tau * 5 * t) - 0.25 * exp(-t * 40), e = min(t * 70, 1) * min((0.85 - t) * 14, 1); var y = 0.0; for (hz, g) in [(466.0, 0.5), (587.0, 0.4), (470.5, 0.35)] { let p = (hz * f * t).truncatingRemainder(dividingBy: 1); y += (p * 2 - 1) * g }; return (y + a.step(w(), 3000) * 0.5) * e * 0.9 }
+        case .splash: return fill(0.7) { t in let n = w(); var y = (a.step(n, 2600 * exp(-t * 2) + 300) - b.step(n, 240)) * exp(-t * 7) * 2.2; for k in 0..<7 { let at = 0.06 + Double(k) * 0.055, q = t - at; if q > 0 { y += sin(tau * (420 + Double(k * 137 % 400) + 900 * q) * q) * exp(-q * 45) * 0.22 } }; return y }
+        case .puff: return fill(0.6) { t in a.step(w(), 900) * min(t * 40, 1) * exp(-t * 7) * 2.4 }
+        case .shutter: return fill(0.5) { t in var y = 0.0; for at in [0.0, 0.085] where t >= at { let q = t - at; y += (w() * exp(-q * 260) + sin(tau * 1900 * q) * exp(-q * 130) * 0.5) * 0.8 }; return y + sin(tau * (5200 + 3600 * t) * t) * 0.05 * smooth(0.10, 0.16, t) * exp(-t * 5) }
+        case .squeak: return fill(0.32) { t in let u = t / 0.32, hz = 900 + 700 * sin(u * .pi) + 60 * sin(tau * 38 * t); d.y += hz / rate; let p = d.y.truncatingRemainder(dividingBy: 1); return a.step(p < 0.35 ? 1 : -0.6, 4200) * sin(u * .pi) * 0.5 }
         case .tick: return fill(0.03) { t in sin(tau * 2100 * t) * exp(-t * 220) * 0.16 }
         case .click: return fill(0.09) { t in sin(tau * 880 * t) * exp(-t * 60) * 0.22 + sin(tau * 1320 * t) * exp(-t * 80) * 0.14 }
         case .whoosh: return fill(0.35) { t in let u = t / 0.35, n = w(), hz = 400 + 2200 * sin(u * .pi); return (a.step(n, hz) - b.step(n, hz * 0.35)) * sin(u * .pi) * 0.7 }

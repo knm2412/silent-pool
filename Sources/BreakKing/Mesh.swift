@@ -3,7 +3,7 @@ import PoolCore
 
 struct Vert { var p: (Float, Float, Float), n: (Float, Float, Float), uv: (Float, Float), c: (Float, Float, Float), mat: Float }
 /// What a surface is made of. The numbers are the ones in the shader.
-enum Mat: Float { case any = 0, cloth, cushion, frame, metal, pocket, floor, wall, glow, ball, varnish, soft, line = 12, post, spark }
+enum Mat: Float { case any = 0, cloth, cushion, frame, metal, pocket, floor, wall, glow, ball, varnish, soft, line = 12, post, spark, shirt, skin, hair, eye, cue }
 
 struct Mesh {
     var v: [Vert] = [], mat = Mat.any, color = F3(1, 1, 1)
@@ -25,6 +25,8 @@ struct Mesh {
     }
     static func tube() -> Mesh { var m = Mesh(); m.lathe([(0, 0), (1, 0), (1, 1), (0, 1)], 24); return m }
     static func cube() -> Mesh { var m = Mesh(); m.box(F3(-0.5, -0.5, -0.5), F3(0.5, 0.5, 0.5)); return m }
+    static func bell() -> Mesh { var m = Mesh(); let l: [(Float, Float)] = [(0.009, 0), (0.0095, 0.025), (0.012, 0.050), (0.018, 0.075), (0.030, 0.098), (0.044, 0.112), (0.046, 0.113), (0.044, 0.1115), (0.029, 0.096), (0.016, 0.073), (0.004, 0.040)]; m.lathe(l, 32); return m }
+    static func cup() -> Mesh { var m = Mesh(); m.lathe([(0, 0), (0.030, 0), (0.031, 0.004), (0.0365, 0.055), (0.0375, 0.057), (0.0435, 0.112)], 36); m.color = F3(1, 1, 1); m.mat = .soft; m.lathe([(0.0435, 0.112), (0.0452, 0.1135), (0.0452, 0.116), (0.0430, 0.116), (0.0415, 0.112), (0.0395, 0.090)], 36); return m }
     static func disc() -> Mesh { var m = Mesh(); m.quad(F3(-1, 0, -1), F3(1, 0, -1), F3(1, 0, 1), F3(-1, 0, 1), F3(0, 1, 0)); return m }
 
     /// A surface stretched over rows of points, each with the way it faces.
@@ -56,10 +58,8 @@ struct Mesh {
         m.mat = .varnish; m.color = F3(0.055, 0.026, 0.014); for x in [-L * 0.80, L * 0.80] { for z in [-W * 0.72, W * 0.72] { m.lathe([(0.0, -0.80), (0.060, -0.80), (0.066, -0.785), (0.058, -0.765), (0.045, -0.75), (0.052, -0.70), (0.072, -0.60), (0.088, -0.50), (0.092, -0.43), (0.080, -0.37), (0.062, -0.345), (0.070, -0.325), (0.098, -0.315), (0.105, -0.295), (0.105, -0.23)], at: F3(x, 0, z), 32) } }
         return m
     }
-    /// The tip is at 0 and the butt towards +y. White parts of the butt take the player's colour.
+    /// The tip is at 0 and the butt towards +y. The shader paints it, in the style that was picked.
     static func cue() -> Mesh {
-        var m = Mesh(); m.mat = .varnish; let maple = F3(0.80, 0.58, 0.32), dark = F3(0.05, 0.03, 0.02), gold = F3(0.75, 0.55, 0.2)
-        let l: [(Float, Float, F3)] = [(0, 0, F3(0.12, 0.35, 0.6)), (0.0055, 0.002, F3(0.12, 0.35, 0.6)), (0.0062, 0.010, F3(0.9, 0.88, 0.8)), (0.0065, 0.032, maple), (0.0078, 0.36, maple), (0.0102, 0.72, gold), (0.0106, 0.735, dark), (0.0118, 0.90, F3(-1, 0, 0)), (0.0128, 0.94, dark), (0.0140, 1.12, F3(0.03, 0.03, 0.035)), (0.0150, 1.34, F3(-1, 0, 0)), (0.0152, 1.40, gold), (0.0152, 1.41, dark), (0.0130, 1.45, dark), (0, 1.452, dark)]
-        for k in 0..<(l.count - 1) { let paint = l[k].2.x < 0; m.color = paint ? F3(1, 1, 1) : l[k].2; m.mat = paint ? .any : .varnish; m.lathe([(l[k].0, l[k].1), (l[k + 1].0, l[k + 1].1)], 18) }; return m
+        var m = Mesh(); m.lathe([(0, 0), (0.0040, 0.0006), (0.0056, 0.002), (0.0062, 0.010), (0.0065, 0.032), (0.0078, 0.36), (0.0102, 0.72), (0.0106, 0.735), (0.0118, 0.90), (0.0128, 0.94), (0.0140, 1.12), (0.0150, 1.34), (0.0152, 1.40), (0.0152, 1.43), (0.0140, 1.446), (0, 1.452)], 24); return m
     }
 }

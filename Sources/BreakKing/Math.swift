@@ -27,4 +27,4 @@ func move(_ v: F3) -> float4x4 { float4x4(F4(1, 0, 0, 0), F4(0, 1, 0, 0), F4(0, 
 func size(_ v: F3) -> float4x4 { float4x4(diagonal: F4(v, 1)) }
 func turn(_ a: Float, _ axis: F3) -> float4x4 { float4x4(simd_quatf(angle: a, axis: axis)) }
 
-struct Camera { var eye = F3(0, 3, 6), look = F3(0, 1, -20), fov: Float = 50 }
+struct Camera { var eye = F3(0, 3, 6), look = F3(0, 1, -20), fov: Float = 50, roll: Float = 0 }

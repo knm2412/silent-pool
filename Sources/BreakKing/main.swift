@@ -13,5 +13,5 @@ func looks(_ folder: String) throws {
 if let f = opt("--look") { do { try looks(f) } catch { print(error); exit(1) }; exit(0) }
 
 _ = NSApplication.shared
-do { if let f = opt("--shots") { try shots(f); exit(0) }; if let f = opt("--icon") { try icon(f); exit(0) }; if args.contains("--soak") { soak() }; if args.contains("--bench") { try bench(); exit(0) }; if args.contains("--hands") { hands() }; if args.contains("--idle") { idle() }; if args.contains("--pair") { pair() } } catch { print(error); exit(1) }
+do { if let f = opt("--shots") { try shots(f); exit(0) }; if let f = opt("--clips") { try clips(f); exit(0) }; if let f = opt("--art") { try art(f); exit(0) }; if let f = opt("--icon") { try icon(f); exit(0) }; if args.contains("--soak") { soak() }; if args.contains("--bench") { try bench(); exit(0) }; if args.contains("--hands") { hands() }; if args.contains("--idle") { idle() }; if args.contains("--pair") { pair() } } catch { print(error); exit(1) }
 let app = NSApplication.shared, delegate = App(); app.setActivationPolicy(args.contains("--quiet") ? .accessory : .regular); app.delegate = delegate; app.run()

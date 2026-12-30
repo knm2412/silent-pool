@@ -7,6 +7,7 @@ BIN="$(swift build -c release --show-bin-path)/BreakKing"
 APP="build/Silent Pool.app"
 rm -rf "$APP" build/BreakKing.iconset; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/BreakKing"
+strip -S -x "$APP/Contents/MacOS/BreakKing" 2>/dev/null; python3 -I tools/clean.py "$APP/Contents/MacOS/BreakKing" "$PWD"
 cp -R Sources/BreakKing/Resources/Shaders.metal Sources/BreakKing/Resources/art "$APP/Contents/Resources/"
 "$BIN" --icon build/BreakKing.iconset
 iconutil -c icns build/BreakKing.iconset -o "$APP/Contents/Resources/BreakKing.icns"
@@ -19,7 +20,7 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleIdentifier</key><string>local.breakking.lab</string>
 <key>CFBundleIconFile</key><string>BreakKing</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.5</string>
+<key>CFBundleShortVersionString</key><string>0.7</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.sports-games</string>
 <key>NSHighResolutionCapable</key><true/>
